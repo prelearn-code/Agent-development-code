@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import sys
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import uuid4
@@ -99,21 +100,46 @@ def _enter(state: LoopState, next_phase: Phase) -> None:
     state.phase = next_phase
 
 
+@dataclass(frozen=True, slots=True)
+class LoopConfig:
+    """单次 Loop 运行所需的模型与预算配置（默认由 Settings 构建）。"""
+
+    model: str
+    base_url: str
+    max_steps: int
+    deadline_s: int
+
+    @classmethod
+    def from_settings(
+        cls,
+        *,
+        model: str | None = None,
+        base_url: str | None = None,
+        max_steps: int | None = None,
+        deadline_s: int | None = None,
+    ) -> "LoopConfig":
+        settings = get_settings()
+        return cls(
+            model=settings.CONTROLLER_MODEL if model is None else model,
+            base_url=settings.OLLAMA_BASE_URL if base_url is None else base_url,
+            max_steps=settings.LLM_MAX_STEPS if max_steps is None else max_steps,
+            deadline_s=settings.LOOP_DEADLINE_S if deadline_s is None else deadline_s,
+        )
+
+
 async def _request_model(
     context: ContextMessage | None,
     state: LoopState,
     *,
     tools: list[dict[str, Any]],
-    model: str,
-    base_url: str,
-    max_steps: int,
+    config: LoopConfig,
     model_client: ModelClient | None = None,
 ) -> dict[str, int] | None:
     """REQUEST_MODEL：检查轮次预算 → 请求模型 → 进入 FINISH / DISPATCH_TOOLS / STOPPED。
 
     返回本次模型响应的 token 计数。
     """
-    if state.step_index >= max_steps:
+    if state.step_index >= config.max_steps:
         state.stop_reason = "max_steps"
         _enter(state, Phase.STOPPED)
         return None
@@ -122,8 +148,8 @@ async def _request_model(
         assistant = await call_model(
             state.messages,
             tools=tools,
-            model=model,
-            base_url=base_url,
+            model=config.model,
+            base_url=config.base_url,
             client=model_client,
             context=context,
             usage=turn_usage,
@@ -209,9 +235,10 @@ async def chat_turn(
     *,
     session: Client,
     tools: list[dict[str, Any]],
-    model: str,
-    base_url: str,
-    max_steps: int = 5,
+    config: LoopConfig | None = None,
+    model: str | None = None,
+    base_url: str | None = None,
+    max_steps: int | None = None,
     evidence: list[dict[str, Any]] | None = None,
     run_id: str | None = None,
     model_client: ModelClient | None = None,
@@ -221,7 +248,22 @@ async def chat_turn(
 
     `messages` 是当前轮的消息容器（调用方传空列表即可），本轮状态会在结束时
     以快照追加进 `context.history`；`context` 提供 system / 历史摘要 / 历史轮次。
+    优先使用 `config`；单独传入 `model` / `base_url` / `max_steps` 时会覆盖对应项。
     """
+    if config is None:
+        effective_config = LoopConfig.from_settings(
+            model=model,
+            base_url=base_url,
+            max_steps=max_steps,
+        )
+    else:
+        effective_config = replace(
+            config,
+            model=config.model if model is None else model,
+            base_url=config.base_url if base_url is None else base_url,
+            max_steps=config.max_steps if max_steps is None else max_steps,
+        )
+
     # 一次 Agent 任务的身份；调用方没给就新建。多轮对话每轮是一个新的 run。
     run_id = run_id or uuid4().hex
     messages.append({"role": "user", "content": user_text})
@@ -239,9 +281,7 @@ async def chat_turn(
                     context,
                     state,
                     tools=tools,
-                    model=model,
-                    base_url=base_url,
-                    max_steps=max_steps,
+                    config=effective_config,
                     model_client=model_client,
                 )
                 if turn_usage is not None:
@@ -273,8 +313,9 @@ async def main() -> int:
 
     print("Crypto Agent已经启动，输入exit退出。")
 
+    config = LoopConfig.from_settings(model=args.model, base_url=args.base_url)
     async with create_model_client() as model_client, connect_tools() as (session, tools):
-        context.tool_scheme = tools
+        context.tool_schema = tools
         while True:
             try:
                 user_text = (await asyncio.to_thread(input, "\n你> ")).strip()
@@ -291,9 +332,8 @@ async def main() -> int:
                     [],
                     user_text,
                     session=session,
-                    tools=context.tool_scheme,
-                    model=args.model,
-                    base_url=args.base_url,
+                    tools=context.tool_schema,
+                    config=config,
                     model_client=model_client,
                     context=context,
                 )
@@ -314,7 +354,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 async def run(*, question: str) -> dict[str, object]:
     """Run the existing single-turn loop through the application's JSON CLI."""
-    settings = get_settings()
+    config = LoopConfig.from_settings()
     context = ContextMessage(system_message=SYSTEM_PROMPT.copy())
     messages: list[dict[str, Any]] = []
     run_id = uuid4().hex
@@ -326,8 +366,7 @@ async def run(*, question: str) -> dict[str, object]:
                 question,
                 session=session,
                 tools=tools,
-                model=settings.CONTROLLER_MODEL,
-                base_url=settings.OLLAMA_BASE_URL,
+                config=config,
                 evidence=evidence,
                 run_id=run_id,
                 model_client=model_client,

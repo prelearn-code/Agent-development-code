@@ -166,3 +166,25 @@ async def test_run_returns_structured_stop() -> None:
     assert result["reason"] == "max_steps"
     assert result["steps"] == 5
     assert len(result["evidence"]) == 5
+
+
+@pytest.mark.asyncio
+async def test_chat_turn_uses_loop_config_and_settings_default_max_steps() -> None:
+    session = AsyncMock()
+    session.call_tool.return_value = _ok()
+    always = _assistant(calls=[_tool_call()])
+    cfg = agent.LoopConfig(
+        model="cfg-model",
+        base_url="http://cfg-host:11434",
+        max_steps=2,
+        deadline_s=30,
+    )
+
+    with (
+        patch.object(agent, "call_model", return_value=always),
+        pytest.raises(agent.LoopStopped) as exc_info,
+    ):
+        await agent.chat_turn([], "无限调用", session=session, tools=TOOLS, config=cfg)
+
+    assert exc_info.value.reason == "max_steps"
+    assert exc_info.value.steps == 2

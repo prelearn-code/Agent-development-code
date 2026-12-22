@@ -1,6 +1,7 @@
 """Async Ollama chat requests and the shared HTTP client lifecycle."""
 
 from collections.abc import MutableMapping
+from dataclasses import dataclass
 from typing import Any, cast
 
 import httpx
@@ -18,6 +19,15 @@ from packages.llm.context import ContextMessage, build_messages
 type ModelClient = httpx.AsyncClient
 
 
+@dataclass(frozen=True, slots=True)
+class ModelResponse:
+    """单次非流式模型响应的结构化结果（含 token 计数与原始报文）。"""
+
+    message: dict[str, Any]
+    usage: dict[str, int] | None = None
+    raw_text: str = ""
+
+
 def create_model_client() -> ModelClient:
     """每个任务或交互会话创建一次，调用方用 async with 关闭连接池。
 
@@ -31,19 +41,14 @@ def create_model_client() -> ModelClient:
     )
 
 
-async def _request_message(
+async def _post_chat(
     client: ModelClient,
     url: str,
     body: dict[str, Any],
     *,
     timeout_s: float,
-    usage: MutableMapping[str, int] | None = None,
-) -> dict[str, Any]:
-    """发一次非流式请求，并把四类失败转成有类型的 LLM*Error。
-
-    响应包含完整计数且传入 `usage` 时，回填 `prompt_tokens` / `completion_tokens`
-    （来自 Ollama 的 `prompt_eval_count` / `eval_count`），返回值仍是 `message`。
-    """
+) -> ModelResponse:
+    """发一次非流式请求，返回 ModelResponse 并把四类失败转成有类型的 LLM*Error。"""
     try:
         response = await client.post(url, json=body, timeout=timeout_s)
     except httpx.TimeoutException as exc:
@@ -75,38 +80,42 @@ async def _request_message(
 
     prompt_tokens = payload.get("prompt_eval_count")
     completion_tokens = payload.get("eval_count")
-    if usage is not None and prompt_tokens is not None and completion_tokens is not None:
-        usage["prompt_tokens"] = int(prompt_tokens)
-        usage["completion_tokens"] = int(completion_tokens)
+    parsed_usage: dict[str, int] | None = None
+    if prompt_tokens is not None and completion_tokens is not None:
+        parsed_usage = {
+            "prompt_tokens": int(prompt_tokens),
+            "completion_tokens": int(completion_tokens),
+        }
 
-    return cast(dict[str, Any], message)
+    return ModelResponse(
+        message=cast(dict[str, Any], message),
+        usage=parsed_usage,
+        raw_text=response.text,
+    )
 
 
-async def call_model(
-    message: list[dict[str, Any]],
+async def request_model(
+    messages: list[dict[str, Any]],
     tools: list[dict[str, Any]],
     model: str,
     base_url: str,
     *,
     client: ModelClient | None = None,
     context: ContextMessage | None = None,
-    usage: MutableMapping[str, int] | None = None,
-) -> dict[str, Any]:
-    """发送原生非流式请求；可复用调用方连接，独立调用时自行创建并关闭。
+) -> ModelResponse:
+    """发送原生非流式请求，返回结构化 `ModelResponse`（无字典出参副作用）。
 
-    `message` 是当前轮的消息；`context` 提供 system / 历史摘要 / 历史轮次。
-    传 `context=None` 时只发 `message`，保持旧调用方行为不变。
-    `usage` 传字典时回填本次请求的输入/输出 token 数（Ollama 的
-    `prompt_eval_count` / `eval_count`）。
+    `messages` 是当前轮的消息；`context` 提供 system / 历史摘要 / 历史轮次。
+    传 `context=None` 时只发 `messages`，保持旧调用方行为不变。
 
     失败时抛 `LLMConnectionError` / `LLMTimeoutError` / `LLMHTTPError` /
     `LLMParseError`，由上层（Loop）转成结构化停止原因。
     """
-    request_message = build_messages(context, message)
+    request_messages = build_messages(context, messages)
     settings = get_settings()
     body = {
         "model": model,
-        "messages": request_message,
+        "messages": request_messages,
         "tools": tools,
         "stream": False,
         # think 是 /api/chat 的顶层字段，不放进 options；固定 False 才能跨配置比 token。
@@ -121,6 +130,30 @@ async def call_model(
     url = f"{base_url.rstrip('/')}/api/chat"
     timeout_s = settings.LLM_TIMEOUT_S
     if client is not None:
-        return await _request_message(client, url, body, timeout_s=timeout_s, usage=usage)
+        return await _post_chat(client, url, body, timeout_s=timeout_s)
     async with create_model_client() as owned_client:
-        return await _request_message(owned_client, url, body, timeout_s=timeout_s, usage=usage)
+        return await _post_chat(owned_client, url, body, timeout_s=timeout_s)
+
+
+async def call_model(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    model: str,
+    base_url: str,
+    *,
+    client: ModelClient | None = None,
+    context: ContextMessage | None = None,
+    usage: MutableMapping[str, int] | None = None,
+) -> dict[str, Any]:
+    """兼容旧调用方的薄包装：内部转发 `request_model()` 并只返回 `message`。"""
+    response = await request_model(
+        messages,
+        tools,
+        model,
+        base_url,
+        client=client,
+        context=context,
+    )
+    if usage is not None and response.usage is not None:
+        usage.update(response.usage)
+    return response.message

@@ -9,7 +9,7 @@ from packages.core.errors import (
     LLMTimeoutError,
 )
 from packages.llm import client as client_module
-from packages.llm.client import call_model
+from packages.llm.client import ModelResponse, call_model, request_model
 
 # 拆开写，避免仓库的密钥扫描把示例口令当成真实密钥。
 _FAKE_MATERIAL = "pass" "word=supersecret123"
@@ -106,3 +106,24 @@ async def test_call_model_without_client_creates_and_closes_one(
 
     assert result["content"] == "ok"
     assert owned.is_closed
+
+
+@pytest.mark.asyncio
+async def test_request_model_returns_model_response_with_usage_and_raw_text() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "message": {"role": "assistant", "content": "ok"},
+                "prompt_eval_count": 42,
+                "eval_count": 8,
+            },
+        )
+
+    async with _client(handler) as client:
+        response = await request_model([], [], "model", "http://127.0.0.1:1", client=client)
+
+    assert isinstance(response, ModelResponse)
+    assert response.message == {"role": "assistant", "content": "ok"}
+    assert response.usage == {"prompt_tokens": 42, "completion_tokens": 8}
+    assert '"prompt_eval_count":42' in response.raw_text.replace(" ", "")

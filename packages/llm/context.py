@@ -29,18 +29,18 @@ class ContextMessage:
     - `system_message`：固定的 system 消息（dict，不是字符串）
     - `history_compact`：被压缩历史生成的摘要消息（可为空）
     - `history`：已结束轮次的 LoopState 快照；当前轮不放这里
-    - `tool_scheme`：本轮暴露给模型的工具 schema（与请求体里的 tools 同源）
+    - `tool_schema`：本轮暴露给模型的工具 schema（与请求体里的 tools 同源）
     - `usage`：最近一次有计数的模型响应的输入加输出 token 数
-    - `security_remaining` / `remaining`：预算余量，供 ContextBuilder 使用
+    - `reserve_output_tokens` / `remaining_tokens`：输出预留与剩余预算，供 ContextBuilder 使用
     """
 
     system_message: dict[str, Any] = field(default_factory=_default_system_message)
     history_compact: list[dict[str, Any]] = field(default_factory=list)
     history: list[LoopState] = field(default_factory=list)
-    tool_scheme: list[dict[str, Any]] = field(default_factory=list)
+    tool_schema: list[dict[str, Any]] = field(default_factory=list)
     usage: int = 0
-    security_remaining: int = 740
-    remaining: int = field(default_factory=_default_num_ctx)
+    reserve_output_tokens: int = 740
+    remaining_tokens: int = field(default_factory=_default_num_ctx)
 
     def add_turn(self, state: LoopState) -> None:
         """保存一轮结束时的状态快照。"""
