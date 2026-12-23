@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from packages.app import agent
+from packages.llm.client import ModelResponse
 
 
 @asynccontextmanager
@@ -21,8 +22,10 @@ async def test_main_prints_answer_and_exits(
     monkeypatch.setattr(agent, "connect_tools", _fake_connect)
     monkeypatch.setattr(
         agent,
-        "call_model",
-        AsyncMock(return_value={"role": "assistant", "content": "第一轮回答"}),
+        "request_model",
+        AsyncMock(
+            return_value=ModelResponse(message={"role": "assistant", "content": "第一轮回答"})
+        ),
     )
     inputs = iter(["你好", "/exit"])
     monkeypatch.setattr("builtins.input", lambda *args: next(inputs))
@@ -38,8 +41,8 @@ async def test_main_prints_answer_and_exits(
 @pytest.mark.asyncio
 async def test_main_reuses_model_client_across_user_turns(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(agent, "connect_tools", _fake_connect)
-    model = AsyncMock(return_value={"role": "assistant", "content": "回答"})
-    monkeypatch.setattr(agent, "call_model", model)
+    model = AsyncMock(return_value=ModelResponse(message={"role": "assistant", "content": "回答"}))
+    monkeypatch.setattr(agent, "request_model", model)
     inputs = iter(["第一轮", "第二轮", "/exit"])
     monkeypatch.setattr("builtins.input", lambda *args: next(inputs))
     monkeypatch.setattr("sys.argv", ["prog"])

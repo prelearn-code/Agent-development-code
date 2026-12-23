@@ -8,6 +8,7 @@ import pytest
 from mcp.types import CallToolResult
 from packages.app import agent
 from packages.core.config import Settings
+from packages.llm.client import ModelResponse
 from packages.llm.context import ContextMessage
 
 DIGEST = "88036eecf53de118265ae2c33ec3881e8d98cf3a29507fea6c9802ae4e1f7f4f"
@@ -48,7 +49,9 @@ def _ok() -> CallToolResult:
 @pytest.mark.asyncio
 async def test_finish_without_tool_call() -> None:
     session = AsyncMock()
-    with patch.object(agent, "call_model", return_value=_assistant("直接回答")):
+    with patch.object(
+        agent, "request_model", return_value=ModelResponse(message=_assistant("直接回答"))
+    ):
         answer = await agent.chat_turn(
             [], "你好", session=session, tools=TOOLS, model="fake", base_url="fake"
         )
@@ -60,9 +63,12 @@ async def test_finish_without_tool_call() -> None:
 async def test_tool_call_then_answer_transitions() -> None:
     session = AsyncMock()
     session.call_tool.return_value = _ok()
-    replies = [_assistant(calls=[_tool_call()]), _assistant(f"摘要 {DIGEST}")]
+    replies = [
+        ModelResponse(message=_assistant(calls=[_tool_call()])),
+        ModelResponse(message=_assistant(f"摘要 {DIGEST}")),
+    ]
     messages: list[dict[str, Any]] = []
-    with patch.object(agent, "call_model", side_effect=replies):
+    with patch.object(agent, "request_model", side_effect=replies):
         answer = await agent.chat_turn(
             messages, "算摘要", session=session, tools=TOOLS, model="fake", base_url="fake"
         )
@@ -84,11 +90,13 @@ async def test_context_usage_updates_after_each_model_response() -> None:
     ])
     saved_usage: list[int] = []
 
-    async def call_model(*args: Any, usage: dict[str, int], **kwargs: Any) -> dict[str, Any]:
+    async def fake_request_model(*args: Any, **kwargs: Any) -> ModelResponse:
         saved_usage.append(context.usage)
         prompt, completion, message = next(replies)
-        usage.update(prompt_tokens=prompt, completion_tokens=completion)
-        return message
+        return ModelResponse(
+            message=message,
+            usage={"prompt_tokens": prompt, "completion_tokens": completion},
+        )
 
     dispatch_tools = agent._dispatch_tools
 
@@ -98,7 +106,7 @@ async def test_context_usage_updates_after_each_model_response() -> None:
         await dispatch_tools(state, **kwargs)
 
     with (
-        patch.object(agent, "call_model", side_effect=call_model),
+        patch.object(agent, "request_model", side_effect=fake_request_model),
         patch.object(agent, "_dispatch_tools", side_effect=dispatch_after_usage_update),
     ):
         for question in ("你好", "算摘要"):
@@ -118,7 +126,7 @@ async def test_max_steps_stops_with_reason() -> None:
     session.call_tool.return_value = _ok()
     always = _assistant(calls=[_tool_call()])
     with (
-        patch.object(agent, "call_model", return_value=always),
+        patch.object(agent, "request_model", return_value=ModelResponse(message=always)),
         pytest.raises(agent.LoopStopped) as excinfo,
     ):
         await agent.chat_turn(
@@ -158,7 +166,7 @@ async def test_run_returns_structured_stop() -> None:
     with (
         patch.object(agent, "get_settings", return_value=settings),
         patch.object(agent, "connect_tools", fake_connect),
-        patch.object(agent, "call_model", return_value=always),
+        patch.object(agent, "request_model", return_value=ModelResponse(message=always)),
     ):
         result = await agent.run(question="无限调用")
 
@@ -181,7 +189,7 @@ async def test_chat_turn_uses_loop_config_and_settings_default_max_steps() -> No
     )
 
     with (
-        patch.object(agent, "call_model", return_value=always),
+        patch.object(agent, "request_model", return_value=ModelResponse(message=always)),
         pytest.raises(agent.LoopStopped) as exc_info,
     ):
         await agent.chat_turn([], "无限调用", session=session, tools=TOOLS, config=cfg)

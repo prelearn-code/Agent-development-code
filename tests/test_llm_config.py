@@ -33,7 +33,8 @@ async def test_model_request_uses_configured_timeout(monkeypatch: pytest.MonkeyP
     messages = [{"role": "user", "content": "计算摘要"}]
     tools = [{"type": "function", "function": {"name": "sha256_file"}}]
 
-    assert await client.call_model(messages, tools, "test-model", "http://localhost:11434/") == {
+    resp = await client.request_model(messages, tools, "test-model", "http://localhost:11434/")
+    assert resp.message == {
         "role": "assistant",
         "content": "ok",
     }
@@ -63,7 +64,9 @@ async def test_shared_model_client_is_reused_and_closed_by_owner() -> None:
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as shared:
         for _ in range(2):
-            await client.call_model([], [], "test-model", "http://localhost:11434", client=shared)
+            await client.request_model(
+                [], [], "test-model", "http://localhost:11434", client=shared
+            )
         assert not shared.is_closed
         assert len(requests) == 2
     assert shared.is_closed
@@ -92,7 +95,7 @@ async def test_model_failures_propagate_and_close_owned_client(
         "json": LLMParseError,
     }
     with pytest.raises(expected[failure]):
-        await client.call_model([], [], "test-model", "http://localhost:11434")
+        await client.request_model([], [], "test-model", "http://localhost:11434")
     assert len(requests) == 1  # 模型请求不隐式重试。
     assert owned.is_closed
 
@@ -110,7 +113,7 @@ async def test_model_cancellation_propagates_and_closes_owned_client(
 
     owned = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     monkeypatch.setattr(client, "create_model_client", lambda: owned)
-    task = asyncio.create_task(client.call_model([], [], "test-model", "http://localhost:11434"))
+    task = asyncio.create_task(client.request_model([], [], "test-model", "http://localhost:11434"))
     await asyncio.wait_for(started.wait(), timeout=5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):

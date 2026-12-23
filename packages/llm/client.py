@@ -1,6 +1,5 @@
 """Async Ollama chat requests and the shared HTTP client lifecycle."""
 
-from collections.abc import MutableMapping
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -102,7 +101,7 @@ async def request_model(
     *,
     client: ModelClient | None = None,
     context: ContextMessage | None = None,
-) -> ModelResponse:
+) -> ModelResponse: 
     """发送原生非流式请求，返回结构化 `ModelResponse`（无字典出参副作用）。
 
     `messages` 是当前轮的消息；`context` 提供 system / 历史摘要 / 历史轮次。
@@ -134,26 +133,3 @@ async def request_model(
     async with create_model_client() as owned_client:
         return await _post_chat(owned_client, url, body, timeout_s=timeout_s)
 
-
-async def call_model(
-    messages: list[dict[str, Any]],
-    tools: list[dict[str, Any]],
-    model: str,
-    base_url: str,
-    *,
-    client: ModelClient | None = None,
-    context: ContextMessage | None = None,
-    usage: MutableMapping[str, int] | None = None,
-) -> dict[str, Any]:
-    """兼容旧调用方的薄包装：内部转发 `request_model()` 并只返回 `message`。"""
-    response = await request_model(
-        messages,
-        tools,
-        model,
-        base_url,
-        client=client,
-        context=context,
-    )
-    if usage is not None and response.usage is not None:
-        usage.update(response.usage)
-    return response.message

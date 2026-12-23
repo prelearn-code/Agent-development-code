@@ -16,6 +16,7 @@ from mcp.types import CallToolResult
 from packages.app import agent as client
 from packages.core.config import Settings
 from packages.core.models import RiskLevel, ToolSpec
+from packages.llm.client import ModelResponse
 from tools import executor, registry
 
 DATA_ARGS = {"file_id": "file_001"}
@@ -195,15 +196,15 @@ async def test_user_supplies_missing_parameter_next_turn(
     ]
     snapshots = []
 
-    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> ModelResponse:
         snapshots.append(copy.deepcopy(messages))
-        return responses[len(snapshots) - 1]
+        return ModelResponse(message=responses[len(snapshots) - 1])
 
     session = AsyncMock()
     session.call_tool.return_value = CallToolResult(content=[], structured_content={"ok": True})
     messages = [client.SYSTEM_PROMPT.copy()]
     options = dict(session=session, tools=tools, model="fake", base_url="fake")
-    with patch.object(client, "call_model", side_effect=respond):
+    with patch.object(client, "request_model", side_effect=respond):
         assert await client.chat_turn(messages, "计算 file_001", **options) == "请提供 file_id。"
         session.call_tool.assert_not_awaited()
         assert await client.chat_turn(messages, "是 file_001", **options) == "摘要完成。"

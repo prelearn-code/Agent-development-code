@@ -43,7 +43,7 @@ async def test_run_reports_llm_failure(error: Exception, reason: str) -> None:
     with (
         patch.object(agent, "create_model_client", _fake_model_client),
         patch.object(agent, "connect_tools", _fake_connect),
-        patch.object(agent, "call_model", side_effect=error),
+        patch.object(agent, "request_model", side_effect=error),
     ):
         result = await agent.run(question="计算教学文件 file_002 的 SHA-256 摘要")
 

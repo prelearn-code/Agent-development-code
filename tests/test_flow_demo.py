@@ -11,6 +11,7 @@ import pytest
 from mcp.types import CallToolResult
 from packages.app import agent as client
 from packages.core.config import Settings
+from packages.llm.client import ModelResponse
 from tools import executor
 
 TOOLS: list[dict[str, Any]] = [
@@ -60,9 +61,9 @@ async def test_flow_tool_call_roundtrip(flow, sandbox) -> None:
     ]
     snapshots: list[list[dict[str, Any]]] = []
 
-    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> ModelResponse:
         snapshots.append(copy.deepcopy(messages))
-        return responses[len(snapshots) - 1]
+        return ModelResponse(message=responses[len(snapshots) - 1])
 
     session = AsyncMock()
     session.call_tool.return_value = CallToolResult(
@@ -75,7 +76,7 @@ async def test_flow_tool_call_roundtrip(flow, sandbox) -> None:
         },
     )
     messages = [client.SYSTEM_PROMPT.copy()]
-    with patch.object(client, "call_model", side_effect=respond):
+    with patch.object(client, "request_model", side_effect=respond):
         answer = await client.chat_turn(
             messages,
             "计算 file_001 的摘要",

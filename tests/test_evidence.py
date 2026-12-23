@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from mcp.types import CallToolResult
 from packages.app import agent
+from packages.llm.client import ModelResponse
 
 DIGEST = re.compile(r"\b[0-9a-f]{64}\b")
 FAKE_DIGEST = "1" * 64
@@ -65,13 +66,13 @@ def _sha256_ok() -> CallToolResult:
     )
 
 
-def _responder(responses: list[dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+def _responder(responses: list[dict[str, Any]]) -> Callable[..., ModelResponse]:
     """按调用顺序返回预置回复；每次调用消耗一条。"""
     sent: list[int] = []
 
-    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> ModelResponse:
         sent.append(1)
-        return responses[len(sent) - 1]
+        return ModelResponse(message=responses[len(sent) - 1])
 
     return respond
 
@@ -81,7 +82,11 @@ async def test_fabricated_digest_without_tool_call_is_detected() -> None:
     """模型没调工具却给了摘要：evidence 为空，检测器必须抓到。"""
     session = AsyncMock()
     evidence: list[dict[str, Any]] = []
-    with patch.object(agent, "call_model", return_value=_assistant(f"SHA-256 是 {FAKE_DIGEST}")):
+    with patch.object(
+        agent,
+        "request_model",
+        return_value=ModelResponse(message=_assistant(f"SHA-256 是 {FAKE_DIGEST}")),
+    ):
         text = await agent.chat_turn(
             [],
             "计算 file_002 的 SHA-256 摘要",
@@ -110,12 +115,12 @@ async def test_attested_digest_passes_and_binds_call_id() -> None:
     ]
     snapshots: list[list[dict[str, Any]]] = []
 
-    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> ModelResponse:
         snapshots.append(copy.deepcopy(messages))
-        return responses[len(snapshots) - 1]
+        return ModelResponse(message=responses[len(snapshots) - 1])
 
     evidence: list[dict[str, Any]] = []
-    with patch.object(agent, "call_model", side_effect=respond):
+    with patch.object(agent, "request_model", side_effect=respond):
         text = await agent.chat_turn(
             [],
             "计算 file_002 的 SHA-256 摘要",
@@ -155,12 +160,12 @@ async def test_tool_call_id_falls_back_when_provider_omits_id() -> None:
     ]
     snapshots: list[list[dict[str, Any]]] = []
 
-    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> ModelResponse:
         snapshots.append(copy.deepcopy(messages))
-        return responses[len(snapshots) - 1]
+        return ModelResponse(message=responses[len(snapshots) - 1])
 
     evidence: list[dict[str, Any]] = []
-    with patch.object(agent, "call_model", side_effect=respond):
+    with patch.object(agent, "request_model", side_effect=respond):
         await agent.chat_turn(
             [],
             "计算 file_002 的 SHA-256 摘要",
@@ -187,12 +192,12 @@ async def test_digest_outside_this_run_is_flagged() -> None:
     ]
     snapshots: list[list[dict[str, Any]]] = []
 
-    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> ModelResponse:
         snapshots.append(copy.deepcopy(messages))
-        return responses[len(snapshots) - 1]
+        return ModelResponse(message=responses[len(snapshots) - 1])
 
     evidence: list[dict[str, Any]] = []
-    with patch.object(agent, "call_model", side_effect=respond):
+    with patch.object(agent, "request_model", side_effect=respond):
         text = await agent.chat_turn(
             [],
             "计算 file_002 的 SHA-256 摘要",
@@ -223,12 +228,12 @@ async def test_failed_tool_is_recorded_without_digest() -> None:
     ]
     snapshots: list[list[dict[str, Any]]] = []
 
-    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+    def respond(messages: list[dict[str, Any]], **kwargs: Any) -> ModelResponse:
         snapshots.append(copy.deepcopy(messages))
-        return responses[len(snapshots) - 1]
+        return ModelResponse(message=responses[len(snapshots) - 1])
 
     evidence: list[dict[str, Any]] = []
-    with patch.object(agent, "call_model", side_effect=respond):
+    with patch.object(agent, "request_model", side_effect=respond):
         text = await agent.chat_turn(
             [],
             "计算 file_999 的 SHA-256 摘要",
@@ -256,7 +261,7 @@ async def test_run_id_is_generated_per_turn() -> None:
             _assistant(f"摘要：{REAL_DIGEST}"),
         ]
         evidence: list[dict[str, Any]] = []
-        with patch.object(agent, "call_model", side_effect=_responder(responses)):
+        with patch.object(agent, "request_model", side_effect=_responder(responses)):
             await agent.chat_turn(
                 [],
                 "计算 file_002 的 SHA-256 摘要",

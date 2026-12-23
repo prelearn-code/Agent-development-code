@@ -17,7 +17,7 @@ from packages.core.config import get_settings
 from packages.core.errors import LLMError
 from packages.core.loop_state import LoopState, Phase
 from packages.core.models import ToolCall, ToolResult
-from packages.llm.client import ModelClient, call_model, create_model_client
+from packages.llm.client import ModelClient, create_model_client, request_model
 from packages.llm.context import ContextMessage
 
 SYSTEM_PROMPT = {
@@ -144,15 +144,13 @@ async def _request_model(
         _enter(state, Phase.STOPPED)
         return None
     try:
-        turn_usage: dict[str, int] = {}
-        assistant = await call_model(
+        response = await request_model(
             state.messages,
             tools=tools,
             model=config.model,
             base_url=config.base_url,
             client=model_client,
             context=context,
-            usage=turn_usage,
         )
     except LLMError as exc:
         # 模型请求失败：不是"继续跑"，而是带着原因进入 STOPPED。
@@ -161,6 +159,7 @@ async def _request_model(
         _enter(state, Phase.STOPPED)
         return None
 
+    assistant = response.message
     state.messages.append(assistant)
     tool_calls = assistant.get("tool_calls") or []
     if not tool_calls:
@@ -169,7 +168,7 @@ async def _request_model(
     else:
         state.pending_calls = list(tool_calls)
         _enter(state, Phase.DISPATCH_TOOLS)
-    return turn_usage or None
+    return response.usage
 
 
 async def _dispatch_tools(

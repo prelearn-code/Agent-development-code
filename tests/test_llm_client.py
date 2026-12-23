@@ -9,7 +9,7 @@ from packages.core.errors import (
     LLMTimeoutError,
 )
 from packages.llm import client as client_module
-from packages.llm.client import ModelResponse, call_model, request_model
+from packages.llm.client import ModelResponse, request_model
 
 # 拆开写，避免仓库的密钥扫描把示例口令当成真实密钥。
 _FAKE_MATERIAL = "pass" "word=supersecret123"
@@ -27,8 +27,8 @@ async def test_success_returns_message() -> None:
         )
 
     async with _client(handler) as client:
-        result = await call_model([], [], "model", "http://127.0.0.1:1", client=client)
-    assert result == {"role": "assistant", "content": "ok"}
+        result = await request_model([], [], "model", "http://127.0.0.1:1", client=client)
+    assert result.message == {"role": "assistant", "content": "ok"}
 
 
 @pytest.mark.asyncio
@@ -38,7 +38,7 @@ async def test_connection_error() -> None:
 
     async with _client(handler) as client:
         with pytest.raises(LLMConnectionError) as info:
-            await call_model([], [], "model", "http://127.0.0.1:1", client=client)
+            await request_model([], [], "model", "http://127.0.0.1:1", client=client)
     assert info.value.base_url == "http://127.0.0.1:1/api/chat"
     assert info.value.reason == "llm_connection_error"
 
@@ -50,7 +50,7 @@ async def test_timeout_error() -> None:
 
     async with _client(handler) as client:
         with pytest.raises(LLMTimeoutError) as info:
-            await call_model([], [], "model", "http://127.0.0.1:1", client=client)
+            await request_model([], [], "model", "http://127.0.0.1:1", client=client)
     assert info.value.timeout_s > 0
     assert info.value.reason == "llm_timeout"
 
@@ -62,7 +62,7 @@ async def test_http_error_carries_status_and_scrubbed_body() -> None:
 
     async with _client(handler) as client:
         with pytest.raises(LLMHTTPError) as info:
-            await call_model([], [], "model", "http://127.0.0.1:1", client=client)
+            await request_model([], [], "model", "http://127.0.0.1:1", client=client)
     assert info.value.status_code == 500
     assert info.value.reason == "llm_http_500"
     assert "supersecret123" not in info.value.response_text
@@ -76,7 +76,7 @@ async def test_non_json_response_is_parse_error() -> None:
 
     async with _client(handler) as client:
         with pytest.raises(LLMParseError) as info:
-            await call_model([], [], "model", "http://127.0.0.1:1", client=client)
+            await request_model([], [], "model", "http://127.0.0.1:1", client=client)
     assert info.value.reason == "llm_parse_error"
     assert "JSON" in info.value.context["detail"]
 
@@ -88,12 +88,12 @@ async def test_missing_message_field_is_parse_error() -> None:
 
     async with _client(handler) as client:
         with pytest.raises(LLMParseError) as info:
-            await call_model([], [], "model", "http://127.0.0.1:1", client=client)
+            await request_model([], [], "model", "http://127.0.0.1:1", client=client)
     assert info.value.context["detail"] == "missing message field"
 
 
 @pytest.mark.asyncio
-async def test_call_model_without_client_creates_and_closes_one(
+async def test_request_model_without_client_creates_and_closes_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
@@ -102,9 +102,9 @@ async def test_call_model_without_client_creates_and_closes_one(
     owned = _client(handler)
     monkeypatch.setattr(client_module, "create_model_client", lambda: owned)
 
-    result = await call_model([], [], "model", "http://127.0.0.1:1")
+    result = await request_model([], [], "model", "http://127.0.0.1:1")
 
-    assert result["content"] == "ok"
+    assert result.message["content"] == "ok"
     assert owned.is_closed
 
 

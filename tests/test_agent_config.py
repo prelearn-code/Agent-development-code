@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from packages.app import agent
 from packages.core.config import Settings
+from packages.llm.client import ModelResponse
 
 STUB_TOOLS: list[dict[str, Any]] = []
 
@@ -20,9 +21,9 @@ async def _fake_connect() -> Any:
 async def test_run_uses_configured_model_and_base_url() -> None:
     seen: dict[str, Any] = {}
 
-    def fake_call_model(messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+    def fake_request_model(messages: list[dict[str, Any]], **kwargs: Any) -> ModelResponse:
         seen.update(kwargs)
-        return {"role": "assistant", "content": "配置生效"}
+        return ModelResponse(message={"role": "assistant", "content": "配置生效"})
 
     settings = Settings.model_construct(
         CONTROLLER_MODEL="cfg-model",
@@ -31,7 +32,7 @@ async def test_run_uses_configured_model_and_base_url() -> None:
     with (
         patch.object(agent, "get_settings", return_value=settings),
         patch.object(agent, "connect_tools", _fake_connect),
-        patch.object(agent, "call_model", side_effect=fake_call_model),
+        patch.object(agent, "request_model", side_effect=fake_request_model),
     ):
         result = await agent.run(question="测试")
 
